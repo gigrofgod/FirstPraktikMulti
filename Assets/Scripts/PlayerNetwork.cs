@@ -20,15 +20,12 @@ public class PlayerNetwork : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
-        // 1. Позицию теперь назначает только СЕРВЕР (IsServer)
-        // Когда на сервере (у Хоста) спавнится любой игрок, сервер его отодвигает.
-        // Благодаря компоненту Network Transform эта позиция улетит всем клиентам.
+
         if (IsServer)
         {
             transform.position = new Vector3(OwnerClientId * 2.0f, 0, 0);
         }
 
-        // 2. А ник по-прежнему отправляет только ВЛАДЕЛЕЦ (IsOwner)
         if (IsOwner)
         {
             SubmitNicknameServerRpc(ConnectionUI.PlayerNickname);

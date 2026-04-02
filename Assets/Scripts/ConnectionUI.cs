@@ -5,27 +5,30 @@ using UnityEngine;
 public class ConnectionUI : MonoBehaviour
 {
     [SerializeField] private TMP_InputField _nicknameInput;
-    [SerializeField] private GameObject _menuPanel; // НОВОЕ: Ссылка на всё меню (Canvas или Panel)
+    [SerializeField] private GameObject _menuPanel;
 
+    // Сохраняем ник локально до появления сетевого объекта игрока.
     public static string PlayerNickname { get; private set; } = "Player";
 
     public void StartAsHost()
     {
         SaveNickname();
+        // Хост одновременно является сервером и клиентом.
         NetworkManager.Singleton.StartHost();
-        HideMenu(); // НОВОЕ: Прячем меню
+        HideMenu();
     }
 
     public void StartAsClient()
     {
         SaveNickname();
+        // Клиент только подключается к уже запущенному хосту/серверу.
         NetworkManager.Singleton.StartClient();
-        HideMenu(); // НОВОЕ: Прячем меню
+        HideMenu();
     }
 
     private void HideMenu()
     {
-        // Если мы перетащили объект в инспекторе, он выключится
+
         if (_menuPanel != null)
         {
             _menuPanel.SetActive(false);
@@ -34,6 +37,7 @@ public class ConnectionUI : MonoBehaviour
 
     private void SaveNickname()
     {
+        // Нормализуем ввод, чтобы сервер не получил пустую строку.
         string rawValue = _nicknameInput != null ? _nicknameInput.text : string.Empty;
         PlayerNickname = string.IsNullOrWhiteSpace(rawValue) ? "Player" : rawValue.Trim();
     }
