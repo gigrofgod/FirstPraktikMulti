@@ -1,42 +1,42 @@
-﻿using Unity.Netcode;
+﻿using FishNet.Object;
+using FishNet.Object.Synchronizing; // Добавили для SyncVar
 using UnityEngine;
-using TMPro; // Не забудь добавить это для работы с текстом
+using TMPro;
 
 public class PlayerShooting : NetworkBehaviour
 {
     [SerializeField] private GameObject _projectilePrefab;
     [SerializeField] private Transform _firePoint;
     [SerializeField] private float _cooldown = 0.4f;
-    [SerializeField] private int _maxAmmo = 10; // Максимум патронов
+    [SerializeField] private TMP_Text _ammoHUDText;
 
-    // Сетевая переменная для патронов
-    public NetworkVariable<int> CurrentAmmo = new(10, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
-
-    [SerializeField] private TMP_Text _ammoHUDText; // Ссылка на текст на экране
+    // НОВОЕ: Патроны теперь сетевая переменная. Сервер меняет - все видят.
+    public readonly SyncVar<int> CurrentAmmo = new SyncVar<int>(10);
 
     private float _lastShotTime;
     private PlayerNetwork _playerNetwork;
 
-    public override void OnNetworkSpawn()
+    public override void OnStartNetwork()
     {
         _playerNetwork = GetComponent<PlayerNetwork>();
 
-        // Подписываемся на изменение патронов, чтобы обновлять текст
-        CurrentAmmo.OnValueChanged += OnAmmoChanged;
+        // Подписываемся на изменение патронов для обновления UI
+        CurrentAmmo.OnChange += OnAmmoChanged;
 
-        // Сразу обновляем текст при появлении
-        UpdateAmmoUI(CurrentAmmo.Value);
-
-        // Если это не наш игрок, нам не нужно видеть его счетчик патронов на своем экране
-        if (!IsOwner && _ammoHUDText != null)
-        {
+        if (!base.Owner.IsLocalClient && _ammoHUDText != null)
             _ammoHUDText.gameObject.SetActive(false);
-        }
+
+        UpdateAmmoUI(CurrentAmmo.Value);
+    }
+
+    private void OnAmmoChanged(int prev, int next, bool asServer)
+    {
+        UpdateAmmoUI(next);
     }
 
     private void Update()
     {
-        if (!IsOwner || !_playerNetwork.IsAlive.Value) return;
+        if (!base.IsOwner || !_playerNetwork.IsAlive.Value) return;
 
         if (Input.GetKeyDown(KeyCode.Space))
         {
@@ -45,13 +45,10 @@ public class PlayerShooting : NetworkBehaviour
     }
 
     [ServerRpc]
-    private void ShootServerRpc(Vector3 pos, Vector3 dir, ServerRpcParams rpc = default)
+    private void ShootServerRpc(Vector3 pos, Vector3 dir)
     {
         if (!_playerNetwork.IsAlive.Value) return;
-
-        // ПРОВЕРКА ПАТРОНОВ (Валидация из ТЗ)
-        if (CurrentAmmo.Value <= 0) return;
-
+        if (CurrentAmmo.Value <= 0) return; // Проверка патронов
         if (Time.time < _lastShotTime + _cooldown) return;
 
         _lastShotTime = Time.time;
@@ -60,18 +57,14 @@ public class PlayerShooting : NetworkBehaviour
         CurrentAmmo.Value--;
 
         var go = Instantiate(_projectilePrefab, pos, Quaternion.LookRotation(dir));
-        var no = go.GetComponent<NetworkObject>();
-        no.SpawnWithOwnership(rpc.Receive.SenderClientId);
-    }
-
-    private void OnAmmoChanged(int oldVal, int newVal)
-    {
-        UpdateAmmoUI(newVal);
+        base.Spawn(go, base.Owner);
     }
 
     private void UpdateAmmoUI(int count)
     {
-        if (IsOwner && _ammoHUDText != null)
+        // Используем более точную проверку, которая работает везде, 
+        // включая момент появления игрока
+        if (base.Owner.IsLocalClient && _ammoHUDText != null)
         {
             _ammoHUDText.text = $"Ammo: {count}";
         }

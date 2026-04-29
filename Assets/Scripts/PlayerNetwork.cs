@@ -1,84 +1,75 @@
-﻿using Unity.Netcode;
+﻿using FishNet.Object;
+using FishNet.Object.Synchronizing;
+using TMPro;
 using UnityEngine;
 using System.Collections;
 using Unity.Collections;
-using TMPro; // Добавили для работы с таймером
 
 public class PlayerNetwork : NetworkBehaviour
 {
     [Header("Сетевые переменные")]
-    public NetworkVariable<int> HP = new(100, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
-    public NetworkVariable<bool> IsAlive = new(true, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
-    public NetworkVariable<FixedString32Bytes> Nickname = new("", NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    public readonly SyncVar<int> HP = new SyncVar<int>(100);
+    public readonly SyncVar<bool> IsAlive = new SyncVar<bool>(true);
+    public readonly SyncVar<string> Nickname = new SyncVar<string>("");
 
     [Header("Ссылки на объекты")]
     [SerializeField] private GameObject _visualModel;
     [SerializeField] private GameObject _uiCanvas;
+    [SerializeField] private TMP_Text _hpText;
+    [SerializeField] private TMP_Text _nicknameText;
+    [SerializeField] private TMP_Text _respawnTimerText; // Текст таймера в HUD_Canvas
 
-    // НОВОЕ: Текст таймера (перетяни из HUD_Canvas)
-    [SerializeField] private TMP_Text _respawnTimerText;
-
-    public override void OnNetworkSpawn()
+    public override void OnStartNetwork()
     {
-        HP.OnValueChanged += OnHpChanged;
-        IsAlive.OnValueChanged += OnIsAliveChanged;
+        // Подписки
+        HP.OnChange += OnHpChanged;
+        Nickname.OnChange += OnNicknameChanged;
+        IsAlive.OnChange += OnIsAliveChanged;
 
-        UpdateVisuals(IsAlive.Value);
-
-        // Изначально выключаем таймер для всех
-        if (_respawnTimerText != null) _respawnTimerText.gameObject.SetActive(false);
-
-        if (IsOwner)
+        // Ник для владельца
+        if (base.Owner.IsLocalClient)
         {
-            SubmitNicknameServerRpc(ConnectionUI.PlayerNickname);
+            SetNicknameServerRpc(ConnectionUI.PlayerNickname);
+            UpdateNicknameUI(ConnectionUI.PlayerNickname);
+            if (_respawnTimerText != null) _respawnTimerText.gameObject.SetActive(false);
         }
+
+        // Стартовое обновление визуала
+        UpdateHpUI(HP.Value);
+        UpdateVisuals(IsAlive.Value);
+        if (!string.IsNullOrEmpty(Nickname.Value)) UpdateNicknameUI(Nickname.Value);
     }
 
-    public override void OnNetworkDespawn()
+    public override void OnStopNetwork()
     {
-        HP.OnValueChanged -= OnHpChanged;
-        IsAlive.OnValueChanged -= OnIsAliveChanged;
+        HP.OnChange -= OnHpChanged;
+        Nickname.OnChange -= OnNicknameChanged;
+        IsAlive.OnChange -= OnIsAliveChanged;
     }
 
-    private void OnHpChanged(int prev, int next)
+    private void OnHpChanged(int prev, int next, bool asServer)
     {
-        if (!IsServer) return;
-
-        if (next <= 0 && IsAlive.Value)
+        UpdateHpUI(next);
+        if (asServer && next <= 0 && IsAlive.Value)
         {
             IsAlive.Value = false;
-            // Теперь передаем в корутину информацию, что нужно показать таймер владельцу
             StartCoroutine(RespawnRoutine());
         }
     }
 
     private IEnumerator RespawnRoutine()
     {
-        float timeLeft = 3f;
+        yield return new WaitForSeconds(3f);
 
-        // Цикл отсчета таймера
-        while (timeLeft > 0)
-        {
-            // RPC для обновления таймера на экране только у того, кто умер
-            UpdateRespawnTimerClientRpc(timeLeft);
-
-            yield return new WaitForSeconds(0.1f);
-            timeLeft -= 0.1f;
-        }
-
-        // Скрываем таймер по окончании
-        UpdateRespawnTimerClientRpc(0);
-
-        // Логика перемещения в точку спавна
+        // Телепортация
         GameObject[] spawnPoints = GameObject.FindGameObjectsWithTag("Respawn");
         if (spawnPoints.Length > 0)
-        {
-            int randomIndex = Random.Range(0, spawnPoints.Length);
-            transform.position = spawnPoints[randomIndex].transform.position;
-        }
+            transform.position = spawnPoints[Random.Range(0, spawnPoints.Length)].transform.position;
 
+        // Восстановление данных
         HP.Value = 100;
 
+        // Восстановление патронов (Этап 4 самостоятельная часть)
         if (TryGetComponent(out PlayerShooting shooting))
         {
             shooting.CurrentAmmo.Value = 10;
@@ -87,26 +78,47 @@ public class PlayerNetwork : NetworkBehaviour
         IsAlive.Value = true;
     }
 
-    // Этот метод заставит текст появиться ТОЛЬКО на экране умершего игрока
-    [ClientRpc]
-    private void UpdateRespawnTimerClientRpc(float time)
+    private void OnIsAliveChanged(bool prev, bool next, bool asServer)
     {
-        if (!IsOwner) return; // Видит только владелец
+        UpdateVisuals(next);
 
-        if (time > 0)
+        // Показ таймера ТОЛЬКО владельцу (база Owner.IsLocalClient)
+        if (base.Owner.IsLocalClient && _respawnTimerText != null)
         {
-            _respawnTimerText.gameObject.SetActive(true);
-            _respawnTimerText.text = $"Respawning in: {time:F1}s";
-        }
-        else
-        {
-            _respawnTimerText.gameObject.SetActive(false);
+            if (!next) // Если умер
+            {
+                StopCoroutine(nameof(LocalTimerUI));
+                StartCoroutine(LocalTimerUI());
+            }
+            else // Если воскрес
+            {
+                _respawnTimerText.gameObject.SetActive(false);
+            }
         }
     }
 
-    private void OnIsAliveChanged(bool prev, bool next)
+    // КОММЕНТАРИЙ: Этот метод теперь ОДИН во всем скрипте
+    private IEnumerator LocalTimerUI()
     {
-        UpdateVisuals(next);
+        _respawnTimerText.gameObject.SetActive(true);
+        float time = 3f;
+        while (time > 0)
+        {
+            _respawnTimerText.text = $"Respawning in: {time:F1}s";
+            yield return new WaitForSeconds(0.1f);
+            time -= 0.1f;
+        }
+        _respawnTimerText.gameObject.SetActive(false);
+    }
+
+    private void OnNicknameChanged(string prev, string next, bool asServer) => UpdateNicknameUI(next);
+
+    private void UpdateHpUI(int value) { if (_hpText != null) _hpText.text = $"HP: {value}"; }
+
+    private void UpdateNicknameUI(string value)
+    {
+        string finalName = string.IsNullOrEmpty(value) ? "Player" : value;
+        if (_nicknameText != null) _nicknameText.text = finalName;
     }
 
     private void UpdateVisuals(bool isVisible)
@@ -115,9 +127,6 @@ public class PlayerNetwork : NetworkBehaviour
         if (_uiCanvas != null) _uiCanvas.SetActive(isVisible);
     }
 
-    [ServerRpc(RequireOwnership = false)]
-    private void SubmitNicknameServerRpc(string name)
-    {
-        Nickname.Value = name;
-    }
+    [ServerRpc]
+    public void SetNicknameServerRpc(string nickname) => Nickname.Value = nickname;
 }

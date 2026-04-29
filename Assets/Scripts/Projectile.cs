@@ -1,4 +1,4 @@
-﻿using Unity.Netcode;
+﻿using FishNet.Object;
 using UnityEngine;
 
 public class Projectile : NetworkBehaviour
@@ -8,32 +8,29 @@ public class Projectile : NetworkBehaviour
 
     private void Update()
     {
-        // Пуля просто летит вперед
-        transform.Translate(Vector3.forward * _speed * Time.deltaTime);
+        // Используем более точную проверку для FishNet v4+
+        if (base.NetworkObject == null || !base.NetworkObject.IsSpawned) return;
 
-        // Чтобы пули не летели вечно, сервер удаляет их через 3 секунды
-        if (IsServer && NetworkObject.IsSpawned)
-        {
-            // Здесь можно добавить таймер удаления, если нужно
-        }
+        transform.Translate(Vector3.forward * _speed * Time.deltaTime);
     }
 
     private void OnTriggerEnter(Collider other)
     {
-        // Урон наносит ТОЛЬКО сервер
-        if (!IsServer) return;
+        // Только сервер решает судьбу пули
+        if (!base.IsServerInitialized) return;
+
+        // Если объект уже начинает деспавниться, выходим, чтобы не было ошибок в консоли
+        if (!base.NetworkObject.IsSpawned) return;
 
         var target = other.GetComponent<PlayerNetwork>();
         if (target != null)
         {
-            // Не бьем самого себя
-            if (target.OwnerClientId == OwnerClientId) return;
+            if (target.OwnerId == base.OwnerId) return;
 
-            // Наносим урон
             target.HP.Value = Mathf.Max(0, target.HP.Value - _damage);
 
-            // Удаляем пулю
-            GetComponent<NetworkObject>().Despawn();
+            // В FishNet v4+ вызываем деспавн у самого объекта
+            base.Despawn();
         }
     }
 }

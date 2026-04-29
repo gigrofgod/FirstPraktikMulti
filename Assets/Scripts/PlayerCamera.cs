@@ -1,4 +1,4 @@
-﻿using Unity.Netcode;
+﻿using FishNet.Object;
 using UnityEngine;
 
 public class PlayerCamera : NetworkBehaviour
@@ -6,9 +6,11 @@ public class PlayerCamera : NetworkBehaviour
     [SerializeField] private Vector3 _offset = new(0f, 5f, -7f);
     private Camera _cam;
 
-    public override void OnNetworkSpawn()
+    public override void OnStartNetwork()
     {
-        if (!IsOwner)
+        // ИСПРАВЛЕНИЕ ОШИБКИ FN0007:
+        // Используем base.Owner.IsLocalClient вместо IsOwner
+        if (!base.Owner.IsLocalClient)
         {
             enabled = false;
             return;

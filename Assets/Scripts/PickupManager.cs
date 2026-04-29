@@ -1,57 +1,37 @@
-﻿using Unity.Netcode;
+﻿using FishNet;
 using UnityEngine;
 using System.Collections;
 
 public class PickupManager : MonoBehaviour
 {
-    [SerializeField] private GameObject _healthPickupPrefab; // Префаб аптечки
-    [SerializeField] private Transform[] _spawnPoints;       // Список точек на карте
-    [SerializeField] private float _respawnDelay = 10f;      // Задержка по ТЗ
+    [SerializeField] private GameObject _healthPrefab;
+    [SerializeField] private Transform[] _spawnPoints;
+    [SerializeField] private float _delay = 10f;
 
     private void Start()
     {
-        // Менеджер активен только на сервере/хосте
-        // Запускаем проверку: когда NetworkManager будет готов, спавним всё
-        StartCoroutine(WaitForServerAndSpawn());
+        StartCoroutine(WaitForServer());
     }
 
-    private IEnumerator WaitForServerAndSpawn()
+    private IEnumerator WaitForServer()
     {
-        // Ждем, пока сервер реально запустится
-        while (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer)
-        {
-            yield return new WaitForSeconds(0.5f);
-        }
+        while (!InstanceFinder.ServerManager.Started) yield return new WaitForSeconds(1);
 
-        // Спавним аптечки во всех точках из списка
-        foreach (var point in _spawnPoints)
-        {
-            SpawnPickup(point.position);
-        }
+        foreach (var p in _spawnPoints) SpawnPickup(p.position);
     }
 
-    // Этот метод вызывается из скрипта аптечки, когда её подобрали
-    public void OnPickedUp(Vector3 position)
+    public void OnPickedUp(Vector3 pos) => StartCoroutine(RespawnRoutine(pos));
+
+    private IEnumerator RespawnRoutine(Vector3 pos)
     {
-        StartCoroutine(RespawnAfterDelay(position));
+        yield return new WaitForSeconds(_delay);
+        SpawnPickup(pos);
     }
 
-    private IEnumerator RespawnAfterDelay(Vector3 position)
+    private void SpawnPickup(Vector3 pos)
     {
-        // Ждем 10 секунд по ТЗ
-        yield return new WaitForSeconds(_respawnDelay);
-        SpawnPickup(position);
-    }
-
-    private void SpawnPickup(Vector3 position)
-    {
-        // 1. Создаем объект на сервере
-        var go = Instantiate(_healthPickupPrefab, position, Quaternion.identity);
-
-        // 2. Инициализируем (даем аптечке ссылку на этот менеджер)
+        var go = Instantiate(_healthPrefab, pos, Quaternion.identity);
         go.GetComponent<HealthPickup>().Init(this);
-
-        // 3. Самое важное: спавним в сети, чтобы клиенты её увидели
-        go.GetComponent<NetworkObject>().Spawn();
+        InstanceFinder.ServerManager.Spawn(go);
     }
 }
