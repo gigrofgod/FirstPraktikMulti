@@ -16,20 +16,30 @@ public class Projectile : NetworkBehaviour
 
     private void OnTriggerEnter(Collider other)
     {
-        // Только сервер решает судьбу пули
-        if (!base.IsServerInitialized) return;
-
-        // Если объект уже начинает деспавниться, выходим, чтобы не было ошибок в консоли
-        if (!base.NetworkObject.IsSpawned) return;
+        if (!base.IsServerInitialized || !base.IsSpawned) return;
 
         var target = other.GetComponent<PlayerNetwork>();
-        if (target != null)
+
+        if (target != null && target.IsAlive.Value)
         {
+            // Проверяем ID владельца пули и ID цели
             if (target.OwnerId == base.OwnerId) return;
 
             target.HP.Value = Mathf.Max(0, target.HP.Value - _damage);
 
-            // В FishNet v4+ вызываем деспавн у самого объекта
+            if (target.HP.Value <= 0)
+            {
+                // base.Owner — это объект типа NetworkConnection. 
+                // В FishNet v4+ мы проверяем, существует ли он, прежде чем брать FirstObject.
+                if (base.Owner != null && base.Owner.FirstObject != null)
+                {
+                    var killer = base.Owner.FirstObject.GetComponent<PlayerNetwork>();
+                    if (killer != null)
+                    {
+                        killer.Score.Value++;
+                    }
+                }
+            }
             base.Despawn();
         }
     }

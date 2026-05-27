@@ -11,6 +11,8 @@ public class PlayerNetwork : NetworkBehaviour
     public readonly SyncVar<int> HP = new SyncVar<int>(100);
     public readonly SyncVar<bool> IsAlive = new SyncVar<bool>(true);
     public readonly SyncVar<string> Nickname = new SyncVar<string>("");
+    public readonly SyncVar<int> Score = new SyncVar<int>(0);
+
 
     [Header("Ссылки на объекты")]
     [SerializeField] private GameObject _visualModel;
@@ -129,4 +131,5 @@ public class PlayerNetwork : NetworkBehaviour
 
     [ServerRpc]
     public void SetNicknameServerRpc(string nickname) => Nickname.Value = nickname;
+
 }
